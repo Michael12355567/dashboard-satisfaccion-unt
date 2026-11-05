@@ -1,11 +1,11 @@
-# ⚽ Fútbol Predictor Pro 2.1 — edición de fuentes gratuitas
+# ⚽ Fútbol Predictor Pro 2.2 — edición de fuentes gratuitas
 
 Proyecto local hecho con **Python y Streamlit**. Esta versión mantiene la aplicación original y añade conexiones gratuitas de calendario y resultados, un modelo estadístico transparente y un **backtest cronológico** de victoria/empate/derrota. No vende pronósticos, no abre cuentas de apuestas y no garantiza ganancias ni un 100 % de aciertos.
 
 ## Inicio en Windows (sin pagar)
 
 1. Descarga e instala [Python](https://www.python.org/downloads/), versión 3.10 o superior. Al instalar, marca **Add Python to PATH**.
-2. Descomprime `Futbol_Predictor_Pro_Gratis_2_1.zip` completo (no ejecutes los archivos dentro del ZIP).
+2. Descomprime `Futbol_Predictor_Pro_2_2_GITHUB_RAIZ.zip` completo (no ejecutes los archivos dentro del ZIP).
 3. Entra en la carpeta `futbol_predictor_pro` y haz doble clic en **`iniciar_windows.bat`**. Necesitarás Internet para instalar dependencias y descargar partidos.
 4. Abre `http://localhost:8501` en tu navegador si no se abre automáticamente.
 5. En el panel lateral elige **«GitHub OpenFootball — sin clave (CC0)»**, selecciona ligas y pulsa **«Cargar partidos reales»**. También puedes elegir **«OpenLigaDB — sin clave»** para ligas alemanas.

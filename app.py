@@ -1,4 +1,4 @@
-"""Fútbol Predictor Pro 2.1 — fuentes abiertas, predicción y backtest.
+"""Fútbol Predictor Pro 2.2 — fuentes abiertas, predicción y backtest.
 
 Ejecuta desde esta carpeta: python -m streamlit run app.py
 """
@@ -12,13 +12,22 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from model import MARKETS, expected_goals, read_recent, score_probabilities, bet_assessment, parlay_assessment
-from backtest import walk_forward
-from providers import (
-    LEAGUES, ProviderError, api_football, football_data_schedule, football_data_history,
-    openliga_season, season_year, sportsdb_day, sportsdb_fixture, within_dates, local_day,
-    GITHUB_LEAGUES, github_football_season,
-)
+# Importaciones de la misma versión: una mezcla de archivos produce ImportError.
+try:
+    from model import MARKETS, expected_goals, read_recent, score_probabilities, bet_assessment, parlay_assessment
+    from backtest import walk_forward
+    from providers import (
+        LEAGUES, ProviderError, api_football, football_data_schedule, football_data_history,
+        openliga_season, season_year, sportsdb_day, sportsdb_fixture, within_dates, local_day,
+        GITHUB_LEAGUES, github_football_season,
+    )
+except ImportError as exc:
+    st.set_page_config(page_title="Error de instalación — Fútbol Predictor Pro", page_icon="⚽")
+    st.error("La instalación contiene archivos incompletos o de distintas versiones.")
+    st.info("Actualiza juntos app.py, providers.py, model.py, backtest.py y requirements.txt "
+            "en la RAÍZ del mismo repositorio de GitHub. Después, reinicia Streamlit Cloud.")
+    st.code(f"Detalle de importación: {exc}", language="text")
+    st.stop()
 
 TZ = ZoneInfo("America/Lima")
 COUPON_DATE = "2026-11-05"
@@ -37,7 +46,7 @@ PROVIDERS = {
     "sportsdb": "📅 TheSportsDB — agenda pública limitada",
 }
 
-st.set_page_config(page_title="Fútbol Predictor Pro 2.1", page_icon="⚽", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Fútbol Predictor Pro 2.2", page_icon="⚽", layout="wide", initial_sidebar_state="expanded")
 st.markdown("""<style>
 .block-container {max-width:1250px;padding-top:1.5rem}
 .hero {padding:21px 24px;background:linear-gradient(110deg,#152d3c,#152238);border:1px solid #39576a;border-radius:16px;margin-bottom:14px}
@@ -45,7 +54,7 @@ st.markdown("""<style>
 .hero p {color:#cad8e8;margin:8px 0 0}
 [data-testid="stMetric"] {border:1px solid #334d64;background:#172839;padding:14px;border-radius:12px}
 </style>""", unsafe_allow_html=True)
-st.markdown('<div class="hero"><h1>⚽ Fútbol Predictor Pro 2.1</h1><p>GitHub CC0 · APIs gratuitas · Análisis Poisson · Cuotas y combinadas</p></div>', unsafe_allow_html=True)
+st.markdown('<div class="hero"><h1>⚽ Fútbol Predictor Pro 2.2</h1><p>GitHub CC0 · APIs gratuitas · Análisis Poisson · Cuotas y combinadas</p></div>', unsafe_allow_html=True)
 st.caption("Pronósticos experimentales prepartido. Antes de confiar en un porcentaje, valida su tasa de acierto histórica; ninguna API garantiza resultados.")
 
 
