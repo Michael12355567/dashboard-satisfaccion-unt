@@ -1,48 +1,72 @@
-# Fútbol Predictor Pro (v1.0)
+# ⚽ Fútbol Predictor Pro 2.1 — edición de fuentes gratuitas
 
-Aplicación local de análisis de fútbol en **Streamlit/Python**. Consulta datos de partidos reales desde **API-Football** con una clave propia y calcula mercados mediante un modelo matemático Poisson; añade un análisis de combinadas. No solicita información de tu cuenta de apuestas, no hace apuestas ni garantiza resultados.
+Proyecto local hecho con **Python y Streamlit**. Esta versión mantiene la aplicación original y añade conexiones gratuitas de calendario y resultados, un modelo estadístico transparente y un **backtest cronológico** de victoria/empate/derrota. No vende pronósticos, no abre cuentas de apuestas y no garantiza ganancias ni un 100 % de aciertos.
 
-## Instalación en Windows
+## Inicio en Windows (sin pagar)
 
-1. Instala **Python 3.10 o superior** desde https://www.python.org/downloads/ (marca *Add Python to PATH* al instalarlo).
-2. Descomprime la carpeta completa y haz doble clic en **`iniciar_windows.bat`**. La primera ejecución requiere Internet para instalar los paquetes.
-3. Se abrirá `http://localhost:8501` en tu navegador. Si no se abre automáticamente, copia esa dirección en Chrome.
-4. Regístrate en https://dashboard.api-football.com/ y crea tu propia API key; cópiala en el panel izquierdo de la aplicación. No compartas esa clave con otras personas.
-5. Selecciona la fecha y pulsa **«Consultar partidos por API»**. Puedes seleccionar un encuentro y consultar su pronóstico, o usar la pestaña **Mi combinada** para analizar las selecciones de la captura del **05/11/2026**.
+1. Descarga e instala [Python](https://www.python.org/downloads/), versión 3.10 o superior. Al instalar, marca **Add Python to PATH**.
+2. Descomprime `Futbol_Predictor_Pro_Gratis_2_1.zip` completo (no ejecutes los archivos dentro del ZIP).
+3. Entra en la carpeta `futbol_predictor_pro` y haz doble clic en **`iniciar_windows.bat`**. Necesitarás Internet para instalar dependencias y descargar partidos.
+4. Abre `http://localhost:8501` en tu navegador si no se abre automáticamente.
+5. En el panel lateral elige **«GitHub OpenFootball — sin clave (CC0)»**, selecciona ligas y pulsa **«Cargar partidos reales»**. También puedes elegir **«OpenLigaDB — sin clave»** para ligas alemanas.
+6. En **Predicción** selecciona un partido *pendiente* y pulsa **«Estimar probabilidades con datos reales»**. En **Validación histórica** compara el modelo contra partidos anteriores de la liga elegida.
 
-## Instalación alternativa desde Terminal
+Opcional desde CMD/PowerShell, dentro de la carpeta:
 
-```bash
+```powershell
 python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-## Las APIs
+> Python 3.10+ es compatible con las funciones utilizadas. En Windows `tzdata` se instala automáticamente desde `requirements.txt` para manejar correctamente las zonas horarias.
 
-- **API-Football v3 (API-Sports):** `https://v3.football.api-sports.io/`. Endpoints utilizados: `fixtures?date=...`, `fixtures?team=...&last=20` y `predictions?fixture=...`. Acceso con tu `x-apisports-key`. El plan gratuito anuncia 100 solicitudes por día, pero limita temporadas y disponibilidad de datos; si la API responde sin suficientes partidos, no se inventan pronósticos.
-- **TheSportsDB v1:** `https://www.thesportsdb.com/api/v1/json/123/`. Tiene una clave pública gratuita `123` y acceso a agenda limitado; **no** se utiliza para simular o afirmar resultados históricos incompletos. En modo gratuito público únicamente se ve la pequeña agenda proporcionada.
+## Fuentes integradas, sin obligación de pagar
 
-Consulta condiciones y límites actualizados directamente en los proveedores:
-- https://www.api-football.com/documentation_v3
-- https://www.api-football.com/pricing/
-- https://www.thesportsdb.com/documentation
+| Fuente | Autenticación | Función disponible | Límite / advertencia |
+| --- | --- | --- | --- |
+| [OpenFootball GitHub](https://github.com/openfootball/football.json) | Ninguna, datos CC0 | Calendario, resultados, predicciones y backtest de 11 divisiones europeas configuradas | **No es en tiempo real**. Puede haber archivos faltantes, resultados antiguos y horarios ausentes. Se lee desde GitHub Raw. |
+| [OpenLigaDB](https://www.openligadb.de/) | Ninguna | Calendario, resultados, predicciones y backtest de Bundesliga, 2. Bundesliga, 3. Liga | Disponibilidad depende de liga/temporada. |
+| [TheSportsDB v1](https://www.thesportsdb.com/free_sports_api) | Clave pública `123`, ya configurada | Agenda orientativa | Respuestas **recortadas** en el plan gratuito. No se usan como historial suficiente para pronosticar. |
+| [Football-Data.org](https://www.football-data.org/pricing) | **Clave personal gratuita** | Calendario, resultados, predicciones para las competiciones permitidas | 12 competiciones y 10 peticiones/minuto en su plan gratuito, con demora. No necesitas pagar. |
+| [API-Football](https://www.api-football.com/pricing/) | **Clave personal gratuita** | Calendario, resultados, mercados, comparación opcional del pronóstico externo | 100 solicitudes por día gratis y límites históricos. No necesitas pagar. |
 
-## Cómo se calculan los mercados
+Las **últimas dos** no incluyen claves privadas porque no son públicas. La app ofrece un enlace para registrarte gratuitamente si deseas utilizarlas; las **primeras tres** funcionan sin tu propia clave.
 
-- 1 / X / 2, doble oportunidad, más/menos de goles, ambos marcan, goles por equipo, victoria + goles, y victoria + gol al descanso.
-- Goles esperados *propios del modelo* estimados a partir de medias de goles de los últimos partidos, ajustadas por recencia y localía con suavización estadística. **No son datos xG observados** de StatsBomb ni de otros proveedores.
-- Matriz conjunta de marcadores con dos distribuciones Poisson independientes. En un mismo partido, las probabilidades de combinaciones se suman desde los marcadores compatibles (no se multiplican mercados correlacionados).
-- Para el mercado de gol al descanso se usa el supuesto ilustrativo de un **46 %** de goles en la primera mitad, sin validación empírica.
-- Una combinada de distintos partidos usa una aproximación de independencia que puede fallar.
+## Qué hace el motor predictivo
 
-## Limitaciones importantes
+- Calcula, a partir de **resultados históricos anteriores** al encuentro, tasas de goles esperados del **modelo** con suavización; no afirma tener xG observados.
+- Aplica una matriz Poisson para pronosticar 1/X/2, doble oportunidad, más/menos goles, ambos marcan, goles por equipo y algunos mercados conjuntos.
+- Necesita al menos **cinco partidos finalizados previos por equipo**. Si faltan, comunica que no puede estimar; no rellena partidos con resultados inventados.
+- Permite introducir una cuota decimal y ver probabilidad implícita, cuota teórica y valor esperado **según el modelo**, que no implica ventaja real.
+- Permite analizar una combinada y exportar el análisis. La probabilidad combinada presupone independencia entre partidos y puede ser inexacta.
+- La pestaña **«Validación histórica»** evalúa pronósticos *fuera de muestra*, en orden temporal, y muestra aciertos 1/X/2, puntuación Brier, una referencia simple e intervalos de confianza. No presenta un porcentaje fijo de éxito ni confunde la prueba con una predicción garantizada.
 
-No se han evaluado precisión, calibración, retorno económico ni sesgo del modelo sobre una base histórica. La estimación **NO está validada** para hacer apuestas reales. No incluye fuerza relativa de rivales por competición, lesiones, alineaciones, clima, viajes, motivación, margen de la casa ni correlación entre partidos. Un modelo que da 60 % **puede fallar cuatro de cada diez veces incluso si estuviese calibrado**. La evaluación de cuotas es teórica y debe interpretarse con cautela. Se requieren al menos cinco partidos finalizados de cada equipo y pueden faltar datos.
+## Limitaciones que importan antes de usar dinero
 
-La aplicación no tiene clave privada incluida. Si no tienes una clave propia, puedes usar el **Simulador matemático** con valores hipotéticos y ver una **agenda pública muy limitada** de TheSportsDB. Sin API key de API-Football **no puede calcular predicciones reales de los cinco partidos**.
+- **Nunca se garantiza un acierto de 90 %, 95 % o 100 %**. Las cuotas incluyen márgenes y acertar muchos eventos con cuota baja no implica ser rentable.
+- El modelo es una **línea base Poisson**, no un modelo avanzado calibrado individualmente para cada liga. Sin validación independiente en suficientes partidos, sus porcentajes pueden estar mal calibrados. El backtest evalúa solo 1/X/2, no demuestra la precisión de combinadas ni de mercados de goles.
+- GitHub OpenFootball publica archivos y no ofrece actualizaciones en vivo garantizadas. Se muestran los horarios en blanco cuando faltan, sin inventarlos. Si una fecha no tiene hora y ya llegó ese día, la app bloquea el pronóstico hasta verificar el horario en otro proveedor.
+- Lesiones, convocatorias, información táctica, árbitros, clima y fuerza de rivales no están plenamente incorporados. Ninguna fuente gratuita permite inferir por sí sola los resultados futuros.
+- El simulador es **hipotético** y está marcado como tal. No sustituye a datos reales.
 
-## Privacidad y seguridad
+## Datos y privacidad
 
-La clave introducida en el panel se utiliza localmente para efectuar peticiones HTTPS al proveedor; no se agrega a los ficheros CSV del boleto. Si compartes la aplicación en un servidor público, usa `APISPORTS_KEY` como secreto en el entorno del servidor, en lugar de pegar claves de terceros en una aplicación compartida. Datos de los proveedores sujetos a sus propias condiciones de uso.
+- Las claves personales introducidas en el panel se transmiten por HTTPS exclusivamente al proveedor correspondiente y no se incorporan a las exportaciones. No publiques claves personales ni capturas que las muestren.
+- GitHub OpenFootball usa archivos de licencia **CC0**. Consulta la licencia y las fuentes de origen antes de cualquier redistribución; algunos recursos gratuitos de Internet **no** permiten uso comercial, automatización o entrenamiento de modelos.
+- Los datos de OpenLigaDB y las APIs siguen las respectivas condiciones de servicio y pueden cambiar de cuota o cobertura.
 
-**Detalle de la captura:** los símbolos `+2` junto a Milan y Benfica podrían referirse a la promoción «2 Goles de Ventaja (Pago Anticipado)» de Betano. El modelo Poisson de marcadores **no** simula en qué minuto un equipo alcanza una diferencia de dos goles; por eso no reproduce la posible regla de liquidación anticipada. El distintivo `SC` de Mónaco también corresponde a condiciones comerciales que no se modelan. Consulta el reglamento exacto del mercado antes de equiparar estas probabilidades con las del cupón. https://support.betano.pe/hc/es-pe/articles/38347366234653--C%C3%B3mo-funciona-la-oferta-2-Goles-de-Ventaja-Pago-Anticipado
+## Pruebas y archivos
+
+```powershell
+python test_model.py
+python test_backtest.py
+python test_fuentes.py
+```
+
+- `app.py`: pantalla Streamlit y conexiones.
+- `providers.py`: acceso y normalización de fuentes públicas.
+- `model.py`: Poisson y mercados.
+- `backtest.py`: validación temporal y métricas.
+- `FUENTES_API.md`: catálogo de alternativas y sus condiciones de uso.
+
+Las **pruebas unitarias** simulan respuestas de las APIs para verificar la lógica; **no son prueba** de que la red, los servidores externos o el navegador estén disponibles. La descarga de archivos depende de tu conexión a Internet.
