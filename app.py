@@ -1,342 +1,324 @@
-"""Gestor SIRIES–UNT. Prototipo funcional LOCAL con login y extracción autorizada.
-
-No publicar esta instancia en internet con datos personales: para producción requiere
-SSO institucional, MFA, HTTPS, revisión de seguridad y alojamiento autorizado.
+"""Fútbol Predictor Pro — Streamlit, API-Football y modelo probabilístico abierto.
+Ejecutar: python -m streamlit run app.py
 """
-from __future__ import annotations
-
-import json
-import time
-from datetime import datetime, timezone
+import os
+import re
+import unicodedata
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
+from model import MARKETS, expected_goals, read_recent, score_probabilities, bet_assessment, parlay_assessment
+from providers import ProviderError, football_api, sportsdb_day
 
-from reportes import tabla, calidad, resumen, excel
-# Si Streamlit Cloud omitió instalar las dependencias, mostrar un mensaje claro
-# en lugar de una excepción que confunda al usuario. Nunca continuar sin autenticación.
-try:
-    from seguridad import verificar, bloqueado, registrar, ultimos_movimientos
-except ModuleNotFoundError as error:
-    if error.name in {"argon2", "argon2_cffi_bindings", "_argon2_cffi_bindings"}:
-        st.error("Falta instalar argon2-cffi. Verifica que requirements.txt esté junto a app.py en GitHub y reinicia el despliegue.")
-        st.stop()
-    raise
-from ura_api import URAClient, URAError
+TIMEZONE = ZoneInfo('America/Lima')
+COUPON_DATE = '2026-11-05'
+PHOTO_COUPON = [
+    ('AC Milan', 'Ferencvaros', 'home_win_and_first_half_goal', 1.57),
+    ('Atalanta', 'Kairat', 'over25', 1.33),
+    ('Benfica', 'Lech Poznan', 'home_win_and_over25', 1.33),
+    ('Bayer Leverkusen', 'Marseille', 'home_over15', 1.29),
+    ('Monaco', 'Nordsjaelland', 'home_win', 1.52),
+]
 
-st.set_page_config(page_title="Gestor Estadístico SIRIES | UNT", page_icon="🎓", layout="wide")
+st.set_page_config(page_title='Fútbol Predictor Pro', page_icon='⚽', layout='wide', initial_sidebar_state='expanded')
+st.markdown('''<style>
+.block-container{max-width:1260px;padding-top:1.45rem}
+[data-testid="stMetric"]{background:#17243b;border:1px solid #2c405c;padding:15px;border-radius:13px}
+[data-testid="stMetricLabel"]{font-size:.90rem}
+.hero{padding:18px 22px;border:1px solid #2b5162;border-radius:16px;background:linear-gradient(125deg,#102838,#111a31)}
+.hero h1{margin:0;font-size:2.0rem;color:#f6faff}
+.hero p{margin:8px 0 0;color:#b4c5da}
+.note{font-size:.91rem;color:#9eabc1}
+</style>''', unsafe_allow_html=True)
+st.markdown('''<div class="hero"><h1>⚽ Fútbol Predictor Pro</h1>
+<p>Datos reales cuando la API está disponible · Poisson · mercados combinados · comparación con cuotas</p></div>''', unsafe_allow_html=True)
+st.caption('Herramienta analítica. Las probabilidades son estimaciones no calibradas, no promesas de acierto. No realiza apuestas.')
 
+@st.cache_data(ttl=900, show_spinner=False)
+def cached_api(endpoint, api_key, params_tuple):
+    return football_api(endpoint, api_key, dict(params_tuple))
 
-def conf(nombre, defecto=""):
-    # secretos opcionales: la pantalla informa si falta configurar
-    try:
-        return str(st.secrets.get(nombre, defecto))
-    except Exception:
-        return str(defecto)
-
-
-def mensaje_error(e):
-    if isinstance(e, URAError):
-        st.error(str(e))
-    else:
-        st.error("Ocurrió un error durante el procesamiento. Comprueba la configuración y los datos.")
-
-
-def iniciar_sesion():
-    user = conf("ADMIN_USERNAME")
-    pwdhash = conf("ADMIN_PASSWORD_HASH")
-    if not user or not pwdhash:
-        st.error("Falta configurar el usuario administrador; el acceso se mantiene cerrado.")
-        st.info("En Windows ejecuta `py configurar.py`. En Streamlit Cloud configura ADMIN_USERNAME y ADMIN_PASSWORD_HASH en App settings → Secrets (consulta LEEME_GITHUB_CLOUD.md).")
-        st.stop()
-    if st.session_state.get("autorizado", False):
-        if st.session_state.get("usuario") != user or (time.monotonic() - st.session_state.get("actividad", 0) > 20 * 60):
-            st.session_state.clear()
-            st.warning("La sesión ha caducado. Vuelve a iniciar sesión.")
-            st.rerun()
-        st.session_state["actividad"] = time.monotonic()
-        return
-    st.title("🔐 Acceso restringido · SIRIES UNT")
-    st.caption("Unidad de Estadística – Oficina de Planeamiento y Presupuesto")
-    st.warning("Acceso de prueba. No alojes datos personales ni el token URA en Streamlit Community Cloud. Usa el despliegue local para reportes reales.")
-    with st.form("form_login", clear_on_submit=True):
-        entrada_usuario = st.text_input("Usuario", max_chars=32)
-        entrada_clave = st.text_input("Contraseña", type="password", max_chars=128)
-        enviar = st.form_submit_button("Ingresar", use_container_width=True)
-    if enviar:
-        if not entrada_usuario or not entrada_clave:
-            st.error("Ingresa usuario y contraseña.")
-        elif bloqueado(entrada_usuario):
-            st.error("Acceso temporalmente bloqueado por intentos fallidos. Prueba después de 15 minutos.")
-        elif verificar(entrada_usuario, entrada_clave, user, pwdhash):
-            st.session_state["autorizado"] = True
-            st.session_state["usuario"] = user
-            st.session_state["actividad"] = time.monotonic()
-            registrar(user, "LOGIN", "Inicio de sesión")
-            st.rerun()
-        else:
-            st.error("Credenciales incorrectas o cuenta temporalmente bloqueada.")
-    st.stop()
+@st.cache_data(ttl=3600, show_spinner=False)
+def cached_public_agenda(day):
+    return sportsdb_day(day)
 
 
-def cierre():
-    registrar(st.session_state.get("usuario", ""), "LOGOUT", "Cierre de sesión")
-    st.session_state.clear()
-    st.rerun()
+def query(endpoint, key, **params):
+    return cached_api(endpoint, key, tuple(sorted(params.items())))
 
 
-def permitir_extraccion():
-    # Esta función se activa SOLO explícitamente en instalaciones locales autorizadas.
-    # Para subir código a GitHub/Cloud permanece apagada por defecto.
-    return conf("PERMITIR_EXTRACCION", "false").strip().lower() == "true"
+def clean(value):
+    value = unicodedata.normalize('NFKD', value.lower())
+    value = ''.join(c for c in value if not unicodedata.combining(c))
+    return re.sub('[^a-z0-9]', '', value)
 
 
-def conectarse():
-    if not permitir_extraccion():
-        raise URAError("Las consultas con información académica están DESACTIVADAS en esta instalación. Úsalas solo en un equipo/servidor institucional autorizado, según LEEME_GITHUB_CLOUD.md.")
-    token = conf("URA_API_TOKEN")
-    if not token:
-        raise URAError("No está configurado el token de la URA. Ejecuta `py configurar.py` con un token renovado.")
-    return URAClient(token)
+def short_team(value):
+    s=clean(value)
+    if 'ferenc' in s:return 'ferencvaros'
+    if 'kairat' in s:return 'kairat'
+    if 'lech' in s:return 'lechpoznan'
+    if 'marseille' in s:return 'marseille'
+    if 'leverkusen' in s:return 'leverkusen'
+    if 'nords' in s:return 'nordsjaelland'
+    if 'benfica' in s:return 'benfica'
+    if 'monaco' in s:return 'monaco'
+    if 'atalanta' in s:return 'atalanta'
+    if 'milan' in s and 'inter' not in s:return 'milan'
+    return s
 
 
-def consulta(func, accion, descripcion):
-    try:
-        valor = func()
-        registrar(st.session_state.get("usuario", ""), accion, descripcion)
-        return valor
-    except Exception as err:
-        mensaje_error(err)
-        registrar(st.session_state.get("usuario", ""), "ERROR", f"{accion}: {type(err).__name__}")
-        return None
+def match_photo_fixture(fixtures, home, away):
+    for f in fixtures:
+        teams=f.get('teams') or {}
+        h=short_team((teams.get('home') or {}).get('name') or '')
+        a=short_team((teams.get('away') or {}).get('name') or '')
+        if h==short_team(home) and a==short_team(away):return f
+    return None
 
 
-def registro_resultado(filas, advertencias, metadata):
-    st.session_state["resultado"] = {"filas": filas, "advertencias": advertencias, "metadata": metadata}
+def kickoff(fixture):
+    return (fixture.get('fixture') or {}).get('date') or ''
 
 
-def mostrar_resultados():
-    r = st.session_state.get("resultado")
-    if not r:
-        st.info("Todavía no hay un reporte descargado en esta sesión.")
-        return
-    df = tabla(r["filas"])
-    qc = calidad(df, r["advertencias"])
-    st.subheader("Reporte obtenido")
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Filas recibidas", f"{qc['filas']:,}")
-    col2.metric("Columnas", qc["columnas"])
-    col3.metric("DNI con formato inválido", qc["dni_invalidos"])
-    st.caption("Las filas no necesariamente equivalen a personas distintas. No se eliminan duplicados automáticamente.")
-    st.info("Los datos corresponden a la fecha de extracción. No son necesariamente una fotografía al cierre del semestre.")
-    st.write("**Resumen agregado por categoría (conteos de filas)**")
-    res = resumen(df)
-    if not res.empty:
-        st.dataframe(res, hide_index=True, use_container_width=True, height=260)
-    else:
-        st.write("El reporte no contiene registros.")
-    st.write("**Advertencias de calidad de la URA (agrupadas)**")
-    if not r["metadata"].get("advertencias_consultadas", True):
-        st.warning("La consulta de advertencias no está disponible para esta extracción. No significa que no existan problemas.")
-    if not qc["advertencias"].empty:
-        st.dataframe(qc["advertencias"], hide_index=True, use_container_width=True)
-    else:
-        st.success("No se recibieron advertencias o no están disponibles para este tipo de reporte.")
-    st.write("**Campos vacíos (sin contar campos que la guía indica siempre nulos)**")
-    if not qc["nulos"].empty:
-        st.dataframe(qc["nulos"], hide_index=True, use_container_width=True, height=220)
-    else:
-        st.write("No se detectaron campos vacíos adicionales.")
-    with st.expander("Ver metadatos de esta extracción"):
-        st.json(r["metadata"])
-    if st.button("Preparar Excel para descarga", key="build_excel"):
-        with st.spinner("Preparando el libro Excel..."):
-            try:
-                st.session_state["excel_preparado"] = excel(r["filas"], r["advertencias"], r["metadata"])
-                st.success("Excel preparado. Haz clic en el botón de descarga.")
-            except Exception as e:
-                mensaje_error(e)
-    if st.session_state.get("excel_preparado"):
-        nombre = f"UNT_SIRIES_{r['metadata'].get('tipo','reporte')}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
-        st.download_button("⬇️ Descargar Excel (datos personales)",
-                           st.session_state["excel_preparado"],
-                           file_name=nombre, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           use_container_width=True)
-    st.caption("Guarda el Excel únicamente en una carpeta institucional protegida. No publiques registros identificables en Power BI web.")
+def fixture_label(f):
+    home=(f.get('teams') or {}).get('home') or {}
+    away=(f.get('teams') or {}).get('away') or {}
+    fixture=f.get('fixture') or {}
+    league=f.get('league') or {}
+    try: clock=datetime.fromisoformat(fixture['date'].replace('Z','+00:00')).astimezone(TIMEZONE).strftime('%H:%M')
+    except (KeyError,ValueError): clock='--:--'
+    return f"{home.get('name','Local')} vs {away.get('name','Visitante')} · {clock} · {league.get('name','Liga')}"
 
 
-def lista_filtrada(items, campo_id, campo_nombre, titulo):
-    opciones = {}
-    for a in items or []:
-        if isinstance(a, dict) and campo_id in a:
-            nombre = str(a.get(campo_nombre) or "Sin descripción")
-            valor = a[campo_id]
-            opciones[f"{nombre} — ID {valor}"] = valor
-    elegir = st.multiselect(titulo, list(opciones), help="Sin selección significa todas.")
-    return [opciones[v] for v in elegir]
+def analyze_fixture(f, key):
+    fid=(f.get('fixture') or {}).get('id')
+    if not fid: raise ValueError('El partido no tiene un identificador válido.')
+    status=((f.get('fixture') or {}).get('status') or {}).get('short')
+    if status not in ('NS','TBD','PST'):
+        raise ValueError('Este partido ya ha comenzado o finalizado. El modelo es solo prepartido.')
+    h=((f.get('teams') or {}).get('home') or {}).get('id')
+    a=((f.get('teams') or {}).get('away') or {}).get('id')
+    if not h or not a:raise ValueError('No hay IDs de ambos equipos.')
+    if not kickoff(f):raise ValueError('No consta la fecha de inicio del encuentro.')
+    home_history=query('fixtures',key,team=h,last=20,timezone='America/Lima')
+    away_history=query('fixtures',key,team=a,last=20,timezone='America/Lima')
+    home_records=read_recent(home_history,h,kickoff(f))
+    away_records=read_recent(away_history,a,kickoff(f))
+    lh,la=expected_goals(home_records,away_records)
+    return {'fixture_id':fid,'label':fixture_label(f),'home':home_records,
+            'away':away_records,'lambda_home':lh,'lambda_away':la,
+            'probabilities':score_probabilities(lh,la)}
 
 
-def pregrado():
-    st.subheader("1. Reportes SIRIES de pregrado")
-    st.write("Consulta los catálogos primero. Los filtros vienen del servidor de la URA, no de ejemplos inventados.")
-    if st.button("🔍 Consultar períodos, escuelas y sedes disponibles"):
-        resultado = consulta(lambda: conectarse().catalogos(), "CATALOGOS", "Catálogos de pregrado")
-        if resultado is not None:
-            st.session_state["catalogos"] = resultado
-            st.success("Catálogos recibidos correctamente.")
-    cat = st.session_state.get("catalogos")
-    if cat:
-        periods = cat.get("periodos") or {}
-        opciones = sorted(periods.keys(), reverse=True) if isinstance(periods, dict) else []
-        if not opciones:
-            st.warning("La URA no devolvió períodos válidos.")
-            return
-        st.metric("Períodos disponibles", len(opciones))
-        tipo = st.radio("Reporte", ["Matriculados", "Egresados"], horizontal=True)
-        escogidos = st.multiselect("Períodos académicos (hasta 20)", opciones, default=opciones[:1])
-        escuelas = lista_filtrada(cat.get("escuelas"), "idEscuela", "nombre", "Escuelas profesionales")
-        sedes = lista_filtrada(cat.get("sedes"), "idSede", "nombre", "Sedes")
-        if st.button("📨 Solicitar generación del reporte", type="primary"):
-            if not (1 <= len(escogidos) <= 20):
-                st.error("Selecciona entre 1 y 20 períodos.")
-            else:
-                codigo = "siries_matriculados_pregrado" if tipo == "Matriculados" else "siries_egresados_pregrado"
-                with st.spinner("Enviando la solicitud a la URA..."):
-                    valor = consulta(lambda: conectarse().crear_pregrado(codigo, escogidos, escuelas, sedes),
-                                     "SOLICITAR", f"{codigo} / {','.join(escogidos)}")
-                if valor:
-                    st.session_state["job"] = {"id": valor["id"], "tipo": codigo, "periodos": escogidos,
-                                               "solicitado_en": datetime.now(timezone.utc).isoformat()}
-                    st.session_state["estado"] = valor.get("estado", "pendiente")
-                    st.session_state.pop("resultado", None)
-                    st.session_state.pop("excel_preparado", None)
-                    st.success("Solicitud creada. No es necesario solicitar nuevamente para consultar el avance.")
-    else:
-        st.info("Haz clic en el botón de catálogos para comenzar.")
-
-    job = st.session_state.get("job")
-    if not job:
-        return
-    st.divider()
-    st.write("**Seguimiento de la solicitud activa**")
-    st.code(job["id"], language=None)
-    st.write("Períodos solicitados:", ", ".join(job["periodos"]))
-    st.write("Estado conocido:", st.session_state.get("estado", "pendiente"))
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("🔄 Consultar estado"):
-            val = consulta(lambda: conectarse().estado(job["id"]), "ESTADO", "Consulta de estado")
-            if val:
-                st.session_state["estado"] = val.get("estado", "desconocido")
-                progreso = val.get("avance") or {}
-                st.write("Avance:", progreso)
-                st.info("Estado: " + str(val.get("estado", "desconocido")))
-    with col2:
-        if st.button("⬇️ Descargar reporte completado"):
-            # Verificación contra API, no confiamos solo en un estado anterior de la pantalla.
-            actual = consulta(lambda: conectarse().estado(job["id"]), "ESTADO", "Verificar antes de descargar")
-            if actual and actual.get("estado") == "completado":
-                with st.spinner("Descargando los registros y las advertencias..."):
-                    api = conectarse()
-                    filas = consulta(lambda: api.descargar_pregrado(job["id"]), "DESCARGA", job["tipo"])
-                    if filas is not None:
-                        avisos = consulta(lambda: api.advertencias(job["id"]), "ADVERTENCIAS", "Control de calidad")
-                        aviso_disponible = avisos is not None
-                        if avisos is None:
-                            st.warning("No se pudieron obtener las advertencias. Los datos no se marcarán como validados.")
-                            avisos = []
-                        registro_resultado(filas, avisos, {**job, "estado": "completado",
-                            "advertencias_consultadas": aviso_disponible,
-                            "fecha_descarga_utc": datetime.now(timezone.utc).isoformat(),
-                            "fuente": "API URA UNT"})
-                        st.session_state.pop("excel_preparado", None)
-                        st.success("Reporte descargado para esta sesión.")
-            elif actual:
-                st.warning("El reporte todavía no está completado. Estado: " + str(actual.get("estado")))
-    if st.session_state.get("estado") == "fallido":
-        if st.button("Reintentar reporte fallido"):
-            val = consulta(lambda: conectarse().reintentar(job["id"]), "REINTENTAR", "Reporte fallido")
-            if val is not None:
-                st.success("Reintento solicitado a la URA.")
+def pct(p):return f'{p*100:.1f}%'
 
 
-def segunda():
-    st.subheader("2. Reportes de Segunda Especialidad")
-    st.caption("Dos formatos: SIRIES (respuesta inmediata) o sistema de Segunda Especialidad (paginado).")
-    if st.button("🔍 Consultar filtros de Segunda Especialidad"):
-        val = consulta(lambda: conectarse().filtros_segunda(), "FILTROS_SE", "Catálogo Segunda Especialidad")
-        if val is not None:
-            st.session_state["filtros_segunda"] = val
-    cat = st.session_state.get("filtros_segunda")
-    if not cat:
-        st.info("Consulta primero los semestres y las especialidades disponibles.")
-        return
-    sem = cat.get("semestres") or []
-    sem_dict = {str(d.get("descripcion", "Semestre")) + " — ID " + str(d["idAnio_Semestre"]): d["idAnio_Semestre"]
-                for d in sem if isinstance(d, dict) and "idAnio_Semestre" in d}
-    if not sem_dict:
-        st.warning("El catálogo no contiene semestres de Segunda Especialidad.")
-        return
-    semestre = sem_dict[st.selectbox("Semestre", list(sem_dict))]
-    especialidades = {str(d.get("nombre", "Sin nombre")) + " — ID " + str(d["idSegunda_Especialidad"]): d["idSegunda_Especialidad"]
-                     for d in cat.get("especialidades", []) if isinstance(d, dict) and "idSegunda_Especialidad" in d}
-    espec_txt = st.selectbox("Especialidad", ["Todas"] + list(especialidades))
-    codigo_espec = None if espec_txt == "Todas" else especialidades[espec_txt]
-    sedes = {str(d.get("nombre", "Sin nombre")) + " — ID " + str(d["idSede"]): d["idSede"]
-             for d in cat.get("sedes", []) if isinstance(d, dict) and "idSede" in d}
-    sede_txt = st.selectbox("Sede", ["Todas"] + list(sedes))
-    codigo_sede = None if sede_txt == "Todas" else sedes[sede_txt]
-    categoria = st.radio("Reporte", ["matriculados", "egresados"], horizontal=True)
-    formato = st.radio("Formato", ["siries", "origen"], horizontal=True,
-                       format_func=lambda x: "SIRIES" if x == "siries" else "Segunda Especialidad / paginado")
-    if st.button("⬇️ Consultar y descargar Segunda Especialidad", type="primary"):
-        with st.spinner("Consultando datos de Segunda Especialidad..."):
-            result = consulta(lambda: conectarse().segunda_especialidad(categoria, semestre, formato, codigo_espec, codigo_sede),
-                              "DESCARGA_SE", f"{categoria} / semestre {semestre} / formato {formato}")
-        if result is not None:
-            registro_resultado(result, [], {"tipo": f"segunda_{categoria}_{formato}", "semestre": semestre,
-                "especialidad": codigo_espec or "Todas", "sede": codigo_sede or "Todas",
-                "fecha_descarga_utc": datetime.now(timezone.utc).isoformat(),
-                "fuente": "API URA UNT", "advertencias_consultadas": False})
-            st.session_state.pop("excel_preparado", None)
-            st.success("Registros descargados y disponibles para crear el Excel.")
+def market_table(probabilities):
+    return pd.DataFrame([
+        {'Mercado':MARKETS[k], 'Probabilidad estimada':pct(p),
+         'Cuota justa teórica':round(1/p,2) if p else None}
+        for k,p in probabilities.items()
+    ])
 
+if 'slip' not in st.session_state:st.session_state.slip=[]
 
-# Solo se renderizan páginas de datos tras un control de autenticación satisfactorio.
-iniciar_sesion()
 with st.sidebar:
-    st.title("🎓 SIRIES · UNT")
-    st.caption("Unidad de Estadística – OPP")
-    st.write("🔐 Usuario: " + st.session_state.get("usuario", ""))
-    st.success("Sesión autenticada")
-    if st.button("Cerrar sesión", use_container_width=True):
-        cierre()
+    st.subheader('Conexión y partidos')
+    default_key=os.environ.get('APISPORTS_KEY','')
+    api_key=st.text_input('API key de API-Football',value=default_key,type='password',
+                          help='Clave de tu propia cuenta de API-Football. No se incluye ninguna clave privada.')
+    day=st.date_input('Fecha de los partidos', value=datetime.now(TIMEZONE).date(),format='DD/MM/YYYY')
+    day_str=day.isoformat()
+    load=st.button('🔄 Consultar partidos por API',use_container_width=True)
+    st.caption('Plan gratuito de API-Football: actualmente 100 solicitudes/día. La cobertura y temporadas son limitadas.')
+    st.link_button('Conseguir API key gratuita', 'https://dashboard.api-football.com/', use_container_width=True)
     st.divider()
-    if not permitir_extraccion():
-        st.info("🔒 Consulta URA deshabilitada (modo demostración sin datos personales).")
-    elif conf("URA_API_TOKEN"):
-        st.write("🔑 Credencial URA configurada (por verificar con una consulta).")
-    else:
-        st.warning("🔑 Falta configurar el token URA")
-    st.caption("No subir este aplicativo con datos personales a una nube pública. El login local no sustituye MFA/SSO.")
+    st.caption('Hora de Perú · Se almacenan temporalmente resultados de consultas para ahorrar solicitudes. Ninguna clave va al boleto descargado.')
 
-st.title("Sistema de Extracción Estadística SIRIES – UNT")
-st.caption("Versión 1.1 corregida · Matriculados, egresados y Segunda Especialidad · Basado en la guía URA")
-if not permitir_extraccion():
-    st.info("MODO DEMOSTRACIÓN: puedes ver las pantallas después de iniciar sesión, pero los botones que consultan la API mostrarán que el acceso está desactivado. Para usar datos reales, ejecuta el programa localmente con autorización.")
-st.warning("Información de estudiantes: uso interno autorizado. Una contraseña no vuelve segura una publicación pública en internet.")
-mod_pre, mod_seg, mod_datos, mod_bitacora = st.tabs(["📚 Pregrado", "🎓 Segunda Especialidad", "📊 Resultados / Excel", "🕒 Bitácora"])
-with mod_pre:
-    pregrado()
-with mod_seg:
-    segunda()
-with mod_datos:
-    mostrar_resultados()
-with mod_bitacora:
-    st.subheader("Registro local de operaciones")
-    try:
-        log = pd.DataFrame(ultimos_movimientos(), columns=["Fecha UTC", "Usuario", "Acción", "Descripción"])
-        st.dataframe(log, hide_index=True, use_container_width=True)
-    except Exception:
-        st.error("No se pudo cargar la bitácora.")
-    st.caption("No se guardan números de documentos, nombres de estudiantes, contraseñas ni tokens en la bitácora.")
+if 'fixtures' not in st.session_state:st.session_state.fixtures=[]
+if 'loaded_date' not in st.session_state:st.session_state.loaded_date=None
+if load:
+    if not api_key:
+        st.warning('Para analizar datos reales con API-Football, primero ingresa tu propia API key. Puedes usar el modo público limitado de la pestaña Agenda.')
+    else:
+        try:
+            with st.spinner('Consultando los encuentros reales...'):
+                records=query('fixtures',api_key,date=day_str,timezone='America/Lima')
+            st.session_state.fixtures=records
+            st.session_state.loaded_date=day_str
+            st.success(f'Consulta completada: {len(records)} partidos devueltos para {day_str}.')
+        except ProviderError as exc:
+            st.error(f'API-Football: {exc}')
+            st.session_state.fixtures=[]
+            st.session_state.loaded_date=None
+
+fixtures=st.session_state.fixtures if st.session_state.loaded_date==day_str else []
+# Filtra partidos sin IDs; evita analizar partidos completados o en vivo.
+pre_fixtures=[f for f in fixtures if (f.get('fixture') or {}).get('id') and
+              ((f.get('fixture') or {}).get('status') or {}).get('short') in ('NS','TBD','PST')]
+label_map={f"{fixture_label(f)} [#{(f.get('fixture') or {}).get('id')}]":f for f in pre_fixtures}
+
+agenda_tab, analysis_tab, coupon_tab, manual_tab = st.tabs(
+    ['📅 Agenda del día','📊 Predicción por partido','🧾 Mi combinada','🧮 Simulador / metodología'])
+
+with agenda_tab:
+    st.subheader('Partidos consultados')
+    if fixtures:
+        lines=[]
+        for f in fixtures:
+            home=((f.get('teams') or {}).get('home') or {}).get('name','')
+            away=((f.get('teams') or {}).get('away') or {}).get('name','')
+            lines.append({'Partido':f'{home} vs {away}',
+                          'Competición':(f.get('league') or {}).get('name',''),
+                          'Estado':((f.get('fixture') or {}).get('status') or {}).get('short',''),
+                          'Hora Perú':fixture_label(f).split(' · ')[1]})
+        st.dataframe(pd.DataFrame(lines),hide_index=True,use_container_width=True)
+        st.caption(f'Fuente: API-Football · {day_str}. Los encuentros finalizados se muestran para seguimiento, pero no se pronostican.')
+    else:
+        st.info('Ingresa tu API key y pulsa «Consultar partidos por API» para ver los encuentros disponibles.')
+    with st.expander('Agenda pública gratuita (TheSportsDB, sin clave personal)'):
+        st.caption('Su plan gratuito devuelve muy pocos encuentros y no proporciona historial suficiente para estimaciones rigurosas. No es una agenda exhaustiva.')
+        if st.button('Consultar agenda pública',key='free_day'):
+            try:
+                with st.spinner('Consultando agenda limitada...'):
+                    events=cached_public_agenda(day_str)
+                if events:
+                    st.dataframe(pd.DataFrame([{'Partido':f"{e.get('strHomeTeam','')} vs {e.get('strAwayTeam','')}",
+                            'Competición':e.get('strLeague',''), 'Fecha UTC':e.get('strTimestamp','')}
+                            for e in events]),hide_index=True,use_container_width=True)
+                else:st.info('La API pública no devolvió encuentros para esta fecha.')
+            except ProviderError as exc:st.error(str(exc))
+
+with analysis_tab:
+    st.subheader('Pronóstico para un partido')
+    if not label_map:
+        st.info('Primero consulta una fecha y selecciona un partido que todavía no haya comenzado.')
+    else:
+        selected_label=st.selectbox('Partido prepartido',options=list(label_map.keys()))
+        f=label_map[selected_label]
+        if st.button('Calcular probabilidades',type='primary',key='analyze'):
+            try:
+                with st.spinner('Cargando hasta 20 resultados previos por equipo y calculando la matriz de marcadores...'):
+                    st.session_state.single_analysis=analyze_fixture(f,api_key)
+            except (ProviderError,ValueError) as exc:st.error(str(exc));st.session_state.single_analysis=None
+        r=st.session_state.get('single_analysis')
+        if r and r['fixture_id']==(f.get('fixture') or {}).get('id'):
+            c1,c2,c3,c4=st.columns(4)
+            c1.metric('Goles esperados local',f"{r['lambda_home']:.2f}")
+            c2.metric('Goles esperados visitante',f"{r['lambda_away']:.2f}")
+            c3.metric('Prob. victoria local',pct(r['probabilities']['home_win']))
+            c4.metric('Prob. más de 2.5',pct(r['probabilities']['over25']))
+            st.dataframe(market_table(r['probabilities']),hide_index=True,use_container_width=True)
+            st.caption(f"Historial usado: {len(r['home'])} partidos local / {len(r['away'])} visitante. Goles esperados derivados de resultados previos ponderados; no son xG de proveedor.")
+            with st.expander('Consultar pronóstico adicional del proveedor'):
+                if st.button('Traer predicción de API-Football',key='provider_pred'):
+                    try:
+                        external=query('predictions',api_key,fixture=r['fixture_id'])
+                        if external:
+                            prediction=external[0].get('predictions') or {}
+                            percentages=prediction.get('percent') or {}
+                            st.write('**Predicción del proveedor (independiente del modelo local):**')
+                            st.write({'Local':percentages.get('home'),'Empate':percentages.get('draw'),
+                                      'Visitante':percentages.get('away'),'Comentario':prediction.get('advice')})
+                            st.caption('No se promedian automáticamente ambos modelos. Las cuotas no se usan para generar el pronóstico del proveedor.')
+                        else:st.warning('El proveedor no publica predicción para este partido o tu plan no tiene cobertura.')
+                    except ProviderError as exc:st.error(str(exc))
+            st.divider()
+            st.markdown('#### Comparar con la cuota ofrecida')
+            market=st.selectbox('Mercado',options=list(MARKETS),format_func=lambda k:MARKETS[k])
+            offered=st.number_input('Cuota decimal del operador (introdúcela tú)',min_value=1.01,
+                                    max_value=500.0,value=1.80,step=0.01,format='%.2f')
+            result=bet_assessment(r['probabilities'][market],offered)
+            a,b,c=st.columns(3)
+            a.metric('Probabilidad modelo',pct(result['prob']))
+            b.metric('Punto de equilibrio de cuota',pct(result['implied']))
+            c.metric('Diferencia modelo - cuota',f"{(result['prob']-result['implied'])*100:+.1f} p.p.")
+            st.caption('La diferencia positiva no prueba una ventaja real: el modelo no está validado ni incorpora alineaciones, lesiones o sesgos sistemáticos.')
+            if st.button('➕ Agregar al boleto',key='add_bet'):
+                row={'fixture_id':r['fixture_id'],'label':r['label'],'market':market,
+                     'odds':offered,'prob':r['probabilities'][market]}
+                st.session_state.slip=[x for x in st.session_state.slip if x['fixture_id']!=r['fixture_id']]+[row]
+                st.success('Selección añadida al boleto. Solo se permite una selección por partido.')
+
+with coupon_tab:
+    st.subheader('Analizador de combinadas')
+    st.write('Recupera las **cinco selecciones de tu imagen** (5 de noviembre de 2026), o añade partidos desde la pestaña anterior.')
+    st.caption('Importante: el ícono +2 junto a Milan y Benfica puede representar la promoción de 2 goles de ventaja. Esta app calcula el resultado deportivo normal y NO su posible pago anticipado. La marca SC de Mónaco también depende de condiciones del operador.')
+    if day_str==COUPON_DATE:
+        with st.expander('Seleccionar los cinco mercados de la imagen',expanded=not st.session_state.slip):
+            for h,a,m,o in PHOTO_COUPON:
+                st.write(f'**{h} vs {a}** · {MARKETS[m]} · cuota {o:.2f}')
+            if st.button('Analizar mi combinada original',type='primary',key='load_photo'):
+                if not api_key or not fixtures:
+                    st.error('Primero ingresa la clave y carga los partidos del 05/11/2026 en la barra lateral.')
+                else:
+                    rows=[];missing=[]
+                    for h,a,m,o in PHOTO_COUPON:
+                        fixture=match_photo_fixture(fixtures,h,a)
+                        if not fixture:
+                            missing.append(f'{h} vs {a}: partido no encontrado en la API para la fecha')
+                            continue
+                        try:
+                            result=analyze_fixture(fixture,api_key)
+                            rows.append({'fixture_id':result['fixture_id'],'label':result['label'],
+                                         'market':m,'odds':o,'prob':result['probabilities'][m]})
+                        except (ProviderError,ValueError) as exc:
+                            missing.append(f'{h} vs {a}: {exc}')
+                    st.session_state.slip=rows
+                    if missing:st.warning('Selecciones no calculables:\n\n'+'\n\n'.join(missing))
+                    if rows:st.success(f'Se calcularon {len(rows)} de 5 selecciones. Las faltantes NO se estiman ni se sustituyen por datos inventados.')
+    else:
+        st.caption('Para recuperar los cinco partidos de tu captura, elige 05/11/2026 en la barra lateral.')
+    slip=st.session_state.slip
+    if slip:
+        data=[{'Partido':r['label'].split(' · ')[0], 'Mercado':MARKETS[r['market']],
+               'Cuota':f"{r['odds']:.2f}",'Prob. estimada':pct(r['prob'])}
+              for r in slip]
+        st.dataframe(pd.DataFrame(data),hide_index=True,use_container_width=True)
+        odds=[r['odds'] for r in slip];probs=[r['prob'] for r in slip]
+        summary=parlay_assessment(probs,odds)
+        c1,c2,c3,c4=st.columns(4)
+        c1.metric('Cuota combinada',f"{summary['odds']:.2f}")
+        c2.metric('Acierto estimado',pct(summary['prob']))
+        c3.metric('Fallo de algún partido',pct(1-summary['prob']))
+        c4.metric('Implícita por cuota',pct(summary['implied']))
+        st.write(f"**Cuota justa teórica:** {summary['fair_odds']:.2f}. "
+                 f"**Valor esperado estimado por unidad:** {summary['expected_roi']:+.2f} (muy sensible al error del modelo).")
+        if len(slip)>1:
+            st.warning('La probabilidad combinada multiplica partidos distintos como aproximación de independencia. Errores del modelo y factores comunes pueden hacerla poco fiable.')
+        st.caption('No se calcula un pronóstico de combinada si falta un partido: la tabla anterior contiene exclusivamente las selecciones con datos disponibles.')
+        csv=pd.DataFrame(data).to_csv(index=False).encode('utf-8-sig')
+        c1,c2=st.columns([1,2])
+        with c1:st.download_button('⬇️ Descargar boleto CSV',csv,'evaluacion_boleto.csv','text/csv')
+        with c2:
+            if st.button('🗑️ Vaciar boleto'):
+                st.session_state.slip=[]
+                st.rerun()
+    else:st.info('Aún no hay selecciones calculadas. Añade un partido o analiza el boleto de la captura.')
+
+with manual_tab:
+    st.subheader('Simulador matemático — sin datos reales')
+    st.warning('Este simulador usa goles esperados introducidos manualmente: no son estadísticas verificadas ni predicciones reales.')
+    c1,c2=st.columns(2)
+    with c1: home_goal=st.number_input('Hipótesis: goles esperados local',.2,4.0,1.5,.1)
+    with c2: away_goal=st.number_input('Hipótesis: goles esperados visitante',.2,4.0,1.1,.1)
+    scenario=score_probabilities(home_goal,away_goal)
+    c1,c2,c3=st.columns(3)
+    c1.metric('1',pct(scenario['home_win']))
+    c2.metric('X',pct(scenario['draw']))
+    c3.metric('2',pct(scenario['away_win']))
+    st.dataframe(market_table(scenario),hide_index=True,use_container_width=True)
+    with st.expander('Cómo funcionan los cálculos y qué no incluyen'):
+        st.markdown('''
+1. Se consultan hasta 20 partidos recientes de cada equipo y se excluyen resultados posteriores al encuentro elegido.
+2. Se seleccionan partidos finalizados, y las medias de goles marcados/recibidos se ponderan por recencia y condición de local/visitante.
+3. Se suavizan las medias con supuestos de referencia: 1.45 goles local y 1.15 visitante; no son medias certificadas de cada liga.
+4. La distribución de Poisson independiente estima los marcadores; los mercados simultáneos dentro de un partido se calculan desde la misma matriz, sin multiplicar probabilidades dependientes.
+5. Para la primera mitad se supone que el 46 % de los goles del partido ocurren antes del descanso. No se ha ajustado ese parámetro a una muestra real.
+6. **Limitaciones:** no se modelan lesionados, rotaciones, cuotas históricas, fuerzas de liga, goles esperados (xG) reales, márgenes de bookmaker ni incertidumbre paramétrica. El algoritmo no ha sido calibrado ni evaluado retrospectivamente.
+7. **Datos insuficientes:** si un equipo tiene menos de cinco partidos válidos, no se emite pronóstico. Incluso con cinco, la estimación puede ser inestable.
+        ''')
+    st.caption('Fuentes: API-Football (con tu clave), TheSportsDB (agenda pública limitada). Aplicación local; no guarda ni procesa pagos.')

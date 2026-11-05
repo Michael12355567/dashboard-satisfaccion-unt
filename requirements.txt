@@ -1,6 +1,3 @@
-# REQUERIDO: mismo directorio que app.py en GitHub / Streamlit Cloud.
-streamlit>=1.45,<2
+streamlit>=1.39,<2
 requests>=2.31,<3
-pandas>=2.2,<3
-openpyxl>=3.1,<4
-argon2-cffi>=23.1,<26
+pandas>=2.0,<3
