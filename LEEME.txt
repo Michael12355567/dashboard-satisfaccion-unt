@@ -1,0 +1,10 @@
+SIRIES UNT | Unidad de Estadística - OPP
+1. Instalar Python 3.11 o 3.12 si no lo tiene.
+2. Extraer todos los archivos ZIP en una carpeta local.
+3. Abrir INICIAR.bat (Windows). Alternativa en terminal: python -m pip install -r requirements.txt y python -m streamlit run app.py.
+4. Abrir http://localhost:8501 si no se abre automáticamente.
+5. Ingresar el token entregado por URA, pulsar Conectar y seleccionar módulo.
+6. Pregrado: generar, actualizar estado cada 5–10 s y cargar datos completos al terminar. Segunda especialidad: consulta directa.
+7. Usar filtros, indicadores y exportación Excel. La vista inicial omite identificadores personales. La opción de datos personales es solo para usuarios autorizados.
+8. Cerrar sesión para limpiar la sesión. No desplegar públicamente; los datos académicos son de acceso restringido.
+Notas: no se incluye token ni datos reales. No se verificó la conexión real. El conteo es de registros, no personas únicas. Pregrado no entrega facultad directamente; requiere catálogo de equivalencias oficial. Las condiciones de bachiller y título no indican año de otorgamiento. No hay archivo de matrícula histórica congelada: la API devuelve datos vigentes al generar. El modo local permite abrir un JSON de lista de registros.
