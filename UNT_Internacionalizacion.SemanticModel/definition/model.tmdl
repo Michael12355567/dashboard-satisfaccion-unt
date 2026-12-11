@@ -1,0 +1,19 @@
+model Model
+	culture: es-ES
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	sourceQueryCulture: es-PE
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation PBI_QueryOrder = ["DimAño","ConveniosNacionales","ConveniosInternacionales","Movilidad","Matricula"]
+annotation __PBI_TimeIntelligenceEnabled = 0
+annotation PBI_ProTooling = ["DevMode"]
+
+ref table DimAño
+ref table ConveniosNacionales
+ref table ConveniosInternacionales
+ref table Movilidad
+ref table Matricula
+
+ref cultureInfo es-ES

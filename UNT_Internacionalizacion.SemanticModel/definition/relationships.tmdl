@@ -1,0 +1,15 @@
+relationship 1f5f7234-a2c8-4c3e-9071-a01c42dc0d01
+	fromColumn: ConveniosNacionales.Año_Registro
+	toColumn: DimAño.Año
+
+relationship 1f5f7234-a2c8-4c3e-9071-a01c42dc0d02
+	fromColumn: ConveniosInternacionales.AÑO
+	toColumn: DimAño.Año
+
+relationship 1f5f7234-a2c8-4c3e-9071-a01c42dc0d03
+	fromColumn: Movilidad.AÑO
+	toColumn: DimAño.Año
+
+relationship 1f5f7234-a2c8-4c3e-9071-a01c42dc0d04
+	fromColumn: Matricula.AÑO
+	toColumn: DimAño.Año
